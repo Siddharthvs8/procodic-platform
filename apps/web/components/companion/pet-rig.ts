@@ -3,12 +3,21 @@ import type { CharacterSnapshot } from "./character";
 
 const clamp = T.MathUtils.clamp;
 const smooth = (a:number,b:number,value:number) => T.MathUtils.smoothstep(value,a,b);
+const pulse = (start:number, peak:number, release:number, end:number, time:number) =>
+  smooth(start, peak, time) * (1 - smooth(release, end, time));
 
 /** Original articulated AI pet. Rigid shells follow real 3D joints; no model or texture download. */
 export function createPetRig() {
   const group = new T.Group();
   group.name="nova-ai-pet";
-  const assembly = new T.Group(); assembly.position.y=-.85; group.position.y=.85;group.add(assembly);
+  // Bank the carrier toward the destination, then roll around the pet's own long axis.
+  const rollAxis = new T.Group();
+  rollAxis.name = "roll axis";
+  const assembly = new T.Group();
+  assembly.position.y = -.85;
+  group.position.y = .85;
+  group.add(rollAxis);
+  rollAxis.add(assembly);
   const materials = new Set<T.Material>();
   const geometries = new Set<T.BufferGeometry>();
   function standard(color:string,roughness=.3,metalness=.3,emissive?:string) {
@@ -33,6 +42,10 @@ export function createPetRig() {
   const body=joint("body",assembly,0,.86);
   egg(body,pearl,0,0,0,.28,.27,.23);
   egg(body,jade,0,-.025,-.08,.25,.25,.20);
+  egg(body,dark,0,.015,-.267,.115,.14,.023);
+  for (const y of [-.035,.025,.085]) {
+    egg(body,cyan,0,y,-.288,.057,.009,.005);
+  }
   egg(body,dark,0,-.015,.205,.155,.17,.042);
   // Hexagonal power cell makes the chest readable even at the small resting size.
   const core=mesh(body,new T.CylinderGeometry(.063,.063,.014,6),cyan,0,.025,.25);core.rotation.x=Math.PI/2;
@@ -100,24 +113,48 @@ export function createPetRig() {
     egg(link,index===4?cyan:index%2?pearl:jade,.05,.01,0,.075-index*.007,.063-index*.006,.062-index*.005);
     tail.push(link);tailParent=link;
   }
-  type Engine={root:T.Group;outer:T.Mesh;inner:T.Mesh;halo:T.Mesh;ring:T.Mesh;material:T.MeshBasicMaterial;scale:number};
+  // Rings in an exhaust plume get narrower and dimmer as the gas leaves the nozzle.
+  const plumeGeometry = new T.LatheGeometry(
+    [[.002,-1], [.12,-.72], [.22,-.51], [.31,-.38], [.38,-.23], [.36,-.13], [.45,0]]
+      .map(([r,y]) => new T.Vector2(r,y)),
+    12
+  );
+  const plumePositions = plumeGeometry.getAttribute("position");
+  const plumeColors = new Float32Array(plumePositions.count * 3);
+  const coolTip = new T.Color("#307bbf");
+  const hotBase = new T.Color("#bafff6");
+  const plumeColor = new T.Color();
+  for (let i = 0; i < plumePositions.count; i++) {
+    const heat = 1 + plumePositions.getY(i);
+    plumeColor.copy(coolTip).lerp(hotBase, heat * heat).multiplyScalar(.15 + .85 * heat);
+    plumeColor.toArray(plumeColors, i * 3);
+  }
+  plumeGeometry.setAttribute("color", new T.BufferAttribute(plumeColors,3));
+  type Engine={root:T.Group; outer:T.Mesh; inner:T.Mesh; halo:T.Mesh; material:T.MeshBasicMaterial; innerMaterial:T.MeshBasicMaterial; side:number};
   const engines:Engine[]=[];
-  function engine(parent:T.Object3D,y:number,z:number,scale:number) {
+  function engine(parent:T.Object3D,y:number,z:number,scale:number,side:number) {
     const root=new T.Group();root.name="thruster";root.position.set(0,y,z);root.scale.setScalar(scale);parent.add(root);
     const ring=mesh(root,new T.TorusGeometry(.052,.014,8,20),rim);ring.rotation.x=Math.PI/2;
     const chamber=mesh(root,new T.CylinderGeometry(.043,.043,.016,18),cyan);chamber.position.y=-.008;
-    const material=new T.MeshBasicMaterial({color:"#30dbed",transparent:true,opacity:0,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false});materials.add(material);
+    const material=new T.MeshBasicMaterial({color:"#7bf3ff",vertexColors:true,transparent:true,opacity:0,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false});materials.add(material);
     const innerMaterial=new T.MeshBasicMaterial({color:"#c5ffff",transparent:true,opacity:0,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false});materials.add(innerMaterial);
-    const outer=mesh(root,new T.ConeGeometry(.058,.20,16),material,0,-.115,0);outer.rotation.z=Math.PI;
-    const inner=mesh(root,new T.ConeGeometry(.028,.15,12),innerMaterial,0,-.09,0);inner.rotation.z=Math.PI;
-    const halo=egg(root,material,0,-.025,0,.084,.034,.084);
-    engines.push({root,outer,inner,halo,ring,material,scale});return root;
+    const outer=mesh(root,plumeGeometry,material,0,-.016,0,.12,.25,.12);
+    const inner=mesh(root,new T.ConeGeometry(.028,1,12),innerMaterial);inner.rotation.z=Math.PI;
+    const halo=egg(root,innerMaterial,0,-.025,0,.084,.034,.084);
+    engines.push({root,outer,inner,halo,material,innerMaterial,side});
   }
-  feet.forEach(({ankle})=>engine(ankle,-.238,.035,1));
-  paws.forEach(({wrist})=>engine(wrist,-.10,0,.64));
+  feet.forEach(({ankle,side})=>engine(ankle,-.238,.035,1,side));
+  paws.forEach(({wrist,side})=>engine(wrist,-.10,0,.64,side));
   const particleMaterial=new T.MeshBasicMaterial({color:"#93fff1",transparent:true,opacity:0,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false});materials.add(particleMaterial);
   const particles=new T.InstancedMesh(new T.IcosahedronGeometry(.012,0),particleMaterial,12);geometries.add(particles.geometry);particles.frustumCulled=false;assembly.add(particles);
   const particleDummy=new T.Object3D();
+  const emitterToLocal = new T.Matrix4(), particlesInverse = new T.Matrix4();
+  particles.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  const pingMaterial = new T.MeshBasicMaterial({ color:"#86fff4", transparent:true, depthWrite:false, toneMapped:false });
+  materials.add(pingMaterial);
+  const contactRing = mesh(group,new T.TorusGeometry(.1,.006,6,36),pingMaterial);
+  contactRing.name="paw contact ring";
+  const contactPoint = new T.Vector3();
   const originals=new Map(joints.map(b=>[b,b.position.clone()]));
   const targets=new Map(joints.map(b=>[b,new T.Euler()]));
   const targetRotation=new T.Quaternion();
@@ -132,6 +169,7 @@ export function createPetRig() {
     targets.forEach(rotation=>rotation.set(0,0,0));
     const set=(b:T.Bone,x=0,y=0,z=0)=>targets.get(b)!.set(x,y,z);
     let height=0,bank=0,pitch=0,yaw=dir*.07,thrust=0,bodyScale=1,headDrop=0,poseScale=1;
+    let roll = 0, thrustBias = 0, contact = 0;
     const bounce=Math.sin(t*2.1);
     set(head,gazeY*.07,gazeX*.17,bounce*.018);
     ears.forEach((ear,i)=>set(ear,.035*Math.sin(t*1.6+i),0,(i===0?-1:1)*.04));
@@ -148,15 +186,62 @@ export function createPetRig() {
       paws.forEach(({shoulder,side})=>set(shoulder,-.25,0,side*.2));
     }else if(action==="lean"){
       bank=-dir*.12;set(paws[dir>0?0:1].shoulder,-.2,0,dir*.65);set(feet[dir>0?0:1].hip,-.25);
+    }else if(action==="high-five"){
+      const offer = reducedMotion ? (p <= .5 ? 1 : 0) : pulse(.03,.40,.56,.90,p);
+      const recoil = reducedMotion ? 0 : pulse(.50,.56,.57,.72,p);
+      contact = reducedMotion ? 0 : pulse(.5,.54,.56,.78,p);
+      const readyPaw = paws[1], counterPaw = paws[0];
+      set(readyPaw.shoulder,-1.02*offer,0,2.08*offer);
+      set(readyPaw.wrist,-.78*offer+.58*recoil,.12*offer,-.35*offer);
+      set(counterPaw.shoulder,-.16*offer,0,-.18-.43*offer);
+      set(head,-.04*offer,.17*offer,.12*offer-.17*recoil);
+      set(ears[0],-.08*offer,0,-.09*offer);
+      set(ears[1],.14*offer,0,.15*offer);
+      height=-.03*recoil;
+      headDrop=-.018*offer-.045*recoil;
+      bank=.095*offer-.09*recoil;
+      tail.forEach((link,i)=>set(link,0,.18*offer,.20+offer*(.09+.07*Math.sin(7*t-i*.6))));
+    }else if(action==="barrel-roll"){
+      if (!reducedMotion) {
+        const windup = pulse(0,.13,.15,.32,p);
+        const airborne = pulse(.1,.31,.71,.93,p);
+        const tuck = pulse(.20,.35,.67,.84,p);
+        const recover = pulse(.75,.84,.87,.99,p);
+        const turn = T.MathUtils.smootherstep(p,.22,.80);
+        roll = dir*(Math.PI*2*turn-.18*windup);
+        bank = dir*(windup*.12-airborne*.80+recover*.13);
+        pitch = airborne*.13;
+        poseScale = 1-.37*airborne;
+        height=.07*airborne-.045*windup-.04*recover;
+        thrust=.22*windup+.94*airborne+.26*recover;
+        thrustBias=dir*(.45*tuck-.25*recover);
+        set(head,-.14*tuck,-dir*.2*tuck,dir*.13*tuck);
+        paws.forEach(({shoulder,wrist,side})=>{
+          set(shoulder,.28*tuck,side*.16*tuck,side*(.16+.4*airborne-.34*tuck));
+          set(wrist,-.22*tuck,0,-side*.19*recover);
+        });
+        feet.forEach(({hip,side})=>set(hip,-.49*tuck,side*.1*tuck,side*.10*recover));
+        ears.forEach((ear,i)=>set(ear,-.40*tuck,0,(i===0?1:-1)*.18*tuck));
+        tail.forEach((link,i)=>set(link,0,dir*.14*tuck,.15+.10*Math.sin(turn*Math.PI*2-i*.55)*airborne));
+      } else {
+        set(head,0,dir*.15,-dir*.08);
+        set(paws[1].shoulder,-.14,0,.70);
+      }
     }else if(action==="flight"){
       // Shared journey clock: spool → vertical boost → cruise → reverse-thrust brake → touch down.
       const spool=smooth(0,.12,p),boost=smooth(.12,.28,p),cruise=smooth(.25,.40,p)*(1-smooth(.69,.87,p));
       const braking=smooth(.72,.81,p)*(1-smooth(.87,.98,p));
-      thrust=p<.12?.18+spool*.35:p<.72?.9:1-smooth(.82,1,p);
+      thrust=(.48*spool+.50*boost-.19*cruise+.16*braking)*(1-smooth(.85,1,p));
+      thrustBias=dir*(.22*cruise-.36*braking);
       bank=-dir*.52*cruise+dir*.15*braking;pitch=-.12*boost*(1-smooth(.8,1,p));yaw=dir*(.08+cruise*.20);
       poseScale=1-cruise*.27;bodyScale=1-Math.sin(Math.PI*clamp(p/.12,0,1))*.06;headDrop=-.10*boost*(1-smooth(.85,1,p));
       height=boost*.06*(1-smooth(.85,1,p))-Math.sin(Math.PI*clamp((p-.9)/.1,0,1))*.055;
-      paws.forEach(({shoulder,wrist,side})=>{set(shoulder,.12*cruise,0,side*(.28+braking*.6));set(wrist,-.2*cruise,0,-side*.12);});
+      set(head,-.08*cruise,dir*.27*cruise+gazeX*.10,-bank*.45);
+      paws.forEach(({shoulder,wrist,side})=>{
+        const inside = side===dir;
+        set(shoulder,(inside?.23:-.16)*cruise,0,side*(.22+(inside?.09:.52)*cruise+braking*.6));
+        set(wrist,-.22*cruise,0,-side*.12);
+      });
       feet.forEach(({hip,side})=>set(hip,.12*cruise,0,side*(.05+braking*.12)));
       ears.forEach((ear,i)=>set(ear,-.25*cruise,0,(i===0?1:-1)*.14*cruise));
       tail.forEach((link,i)=>set(link,0,.08,.08+Math.sin(t*4-i*.6)*.045));
@@ -191,8 +276,9 @@ export function createPetRig() {
     joints.forEach(b=>{targetRotation.setFromEuler(targets.get(b)!);b.quaternion.slerp(targetRotation,blend);b.position.copy(originals.get(b)!);});
     body.position.y+=height;body.scale.y=bodyScale;head.position.y+=headDrop;
     group.rotation.set(pitch,yaw,bank);group.scale.setScalar(poseScale);group.position.y=.85;
+    rollAxis.rotation.y = roll;
     // Emissive visor expressions stay legible without texture atlases or a facial mesh download.
-    const happy=["happy","welcoming","excited","laughing"].includes(state);
+    const happy=["happy","welcoming","excited","laughing"].includes(state) || (action==="high-five" && p>.50);
     const surprised=state==="surprised"||state==="scared";
     const sleepy=state==="sleepy"||state==="resting";
     const blinkPhase=t%4.7,blink=!reducedMotion&&blinkPhase>4.49?Math.max(.08,Math.abs(blinkPhase-4.59)/.10):1;
@@ -209,19 +295,43 @@ export function createPetRig() {
     openMouth.scale.y=state==="talking"?(reducedMotion?.7:.65+Math.sin(t*12)*.22):1;
     blushMaterial.opacity=state==="embarrassed"?.8:happy?.45:.2;
     thrust=reducedMotion?0:thrust;
-    engines.forEach(({outer,inner,halo,material},index)=>{
-      const flicker=1+Math.sin(t*31+index*2)*.065;
-      material.opacity=thrust*.65;(inner.material as T.MeshBasicMaterial).opacity=thrust*.9;
-      outer.scale.y=(.35+thrust*.9)*flicker;inner.scale.y=(.3+thrust)*flicker;halo.scale.x=.084*(1+thrust*.25);halo.scale.z=.084*(1+thrust*.25);
-    });
-    particleMaterial.opacity=thrust*.65;
-    for(let i=0;i<12;i++){
-      const life=(t*1.7+i/12)%1;particleDummy.position.set((i%2?-.15:.15)+Math.sin(i*3.7)*life*.08,.02-life*.25,.09);
-      particleDummy.scale.setScalar((1-life)*thrust);particleDummy.updateMatrix();particles.setMatrixAt(i,particleDummy.matrix);
-    }
-    particles.instanceMatrix.needsUpdate=true;
-    core.scale.setScalar(1+(reducedMotion?0:Math.sin(t*2)*.035));
     group.updateMatrixWorld(true);
+    particles.visible = thrust > .015;
+    if (particles.visible) particlesInverse.copy(particles.matrixWorld).invert();
+    engines.forEach(({root,outer,inner,halo,material,innerMaterial,side},index)=>{
+      const power=clamp(thrust*(1+side*thrustBias),0,1);
+      outer.visible=inner.visible=halo.visible=power>.015;
+      material.opacity=power*.80; innerMaterial.opacity=power*.92;
+      if (!outer.visible) return;
+      const shimmer=1+.035*Math.sin(19*t+index)+.025*Math.sin(29*t-index);
+      outer.scale.y=(.075+.31*power)*shimmer;
+      inner.scale.y=.035+.19*power;
+      inner.position.y=-.015-inner.scale.y/2;
+      halo.scale.set(.056+.03*power,.015+.024*power,.056+.03*power);
+      emitterToLocal.multiplyMatrices(particlesInverse,root.matrixWorld);
+      for(let n=0;n<3;n++){
+        const i=index*3+n,life=(t*2.0+(i*.39)%1)%1;
+        const spread=.025*life;
+        particleDummy.position.set(Math.sin(i*2.4)*spread,-outer.scale.y*(.55+.80*life),Math.cos(i*2.4)*spread);
+        particleDummy.scale.setScalar(power*(1-life));
+        particleDummy.updateMatrix();
+        particleDummy.matrix.premultiply(emitterToLocal);
+        particles.setMatrixAt(i,particleDummy.matrix);
+      }
+    });
+    if (particles.visible) {
+      particleMaterial.opacity=thrust*.58;
+      particles.instanceMatrix.needsUpdate=true;
+    }
+    contactRing.visible=contact>0;
+    if (contactRing.visible) {
+      contactPoint.set(0,-.04,.11);
+      paws[1].wrist.localToWorld(contactPoint);
+      contactRing.position.copy(group.worldToLocal(contactPoint));
+      contactRing.scale.setScalar(.6+2.2*smooth(.51,.78,p));
+      pingMaterial.opacity=contact*.9;
+    }
+    core.scale.setScalar(1+(reducedMotion?0:Math.sin(t*2)*.035));
   }
   function dispose(){geometries.forEach(geometry=>geometry.dispose());materials.forEach(material=>material.dispose());}
   update({state:"curious",action:"idle",progress:0,reducedMotion:true,direction:"right"},0,1,0,0);

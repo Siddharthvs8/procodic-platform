@@ -126,6 +126,48 @@ test("short powered flights and takeoffs keep phone controls reachable",()=>{
   }
 });
 
+test("a barrel roll loops into free space and returns to its launch perch, even in a viewport corner", () => {
+  for (const [width, height, size] of [[320, 568, 96], [844, 390, 128], [1440, 900, 128]]) {
+    const viewport = { width, height, size };
+    const maxX = width - size - 8;
+    const maxY = height - size * 1.5 - 48;
+    for (const x of [8, maxX]) {
+      for (const y of [80, maxY]) {
+        const perch = { x, y };
+        const roll = planCompanionTravel(perch, perch, viewport, false, "barrel-roll");
+        assertPlayable(roll);
+        assertBounds(roll, viewport);
+        assert.equal(roll.kind, "flight");
+        assert.equal(roll.direction, x === 8 ? "right" : "left");
+        near(roll.x[0], x, "starts on the perch");
+        near(roll.y[0], y, "starts at perch height");
+        near(roll.x.at(-1), x, "returns to the perch");
+        near(roll.y.at(-1), y, "settles back onto the surface");
+        assert.ok(Math.max(...roll.x) - Math.min(...roll.x) > size, "roll uses the open side of the screen");
+        near(roll.x[22], roll.x[38], "the return arc passes back through the same longitude");
+        assert.ok(Math.abs(roll.y[22] - roll.y[38]) > size * .35, "the return arc follows a different altitude");
+        for (let i = 1; i < roll.times.length; i++) {
+          const step = Math.hypot(roll.x[i] - roll.x[i - 1], roll.y[i] - roll.y[i - 1]);
+          assert.ok(step < size * .3, "adjacent frames are continuous");
+          if (i > 6 && i < 54) assert.ok(step > .01, "the arc does not stick to the viewport edge");
+        }
+      }
+    }
+  }
+});
+
+test("interrupting a journey with a barrel roll preserves the actual departure position", () => {
+  const viewport = { width: 390, height: 844, size: 96 };
+  const from = { x: 270, y: -160 };
+  const to = { x: 120, y: 340 };
+  const roll = planCompanionTravel(from, to, viewport, false, "barrel-roll", true);
+  near(roll.x[0], from.x, "starts at the current longitude");
+  near(roll.y[0], from.y, "starts offscreen when the previous perch has scrolled away");
+  assert.ok(Math.abs(roll.y[1] - from.y) < 1, "takeoff is continuous");
+  near(roll.x.at(-1), to.x, "finishes at the new destination");
+  near(roll.y.at(-1), to.y, "settles onto the new edge");
+});
+
 test("retargeting a flight begins from the current position without a teleport", () => {
   const viewport = { width: 1280, height: 720, size: 128 };
   const first = planCompanionTravel({ x: 20, y: 400 }, { x: 1134, y: 440 }, viewport);

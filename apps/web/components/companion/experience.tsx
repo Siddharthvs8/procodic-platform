@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { Gamepad2, Pause, Play, X } from "lucide-react";
 import { Character, CompanionPaws, warmPetCharacter, type CharacterAction, type CharacterState } from "./character";
 import { CompanionSpeech } from "./speech";
+import type { PlayChoice } from "./play-menu";
 import { canIntroduce, COMPANION_HIDDEN, COMPANION_PAUSED, COMPANION_SEEN, landingPosition, railPosition, routeStory, stories } from "./story";
 import { planCompanionTravel, surfacePosition, type JourneyAction, type SurfacePose, type TravelKind } from "./travel";
 import "./experience.css";
@@ -40,13 +41,25 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
   const [side, setSide] = useState<"left"|"right">("right");
   const [travelKind, setTravelKind] = useState<TravelKind>("idle");
   const [flightDirection, setFlightDirection] = useState<"left"|"right">("right");
-  const [playMode,setPlayMode]=useState(false);
+  const [playMenuOpen, setPlayMenuOpen] = useState(false);
+  const [activePlay, setActivePlay] = useState<PlayChoice | null>(null);
+  const [playFeedback, setPlayFeedback] = useState<string | null>(null);
+  const playMode = activePlay === "catch";
+  const catches = useRef(0);
+  const catchReadyAt = useRef(0);
+  const contacted = useRef(false);
+  const resetPlay = useCallback(() => {
+    setPlayMenuOpen(false);
+    setActivePlay(null);
+    setPlayFeedback(null);
+  }, []);
   const [reactionMessage,setReactionMessage]=useState<string|null>(null);
   const [virtualPlatform,setVirtualPlatform]=useState(false);
   const [surfacePose,setSurfacePose]=useState<SurfacePose>("stand");
   // World-space Y follows the document. Scrolling moves a settled character with its panel.
   const x = useMotionValue(0), worldY = useMotionValue(0), pageScroll = useMotionValue(0);
   const y = useTransform([worldY,pageScroll],values=>(values[0] as number)-(values[1] as number));
+  const screenX = useTransform(x, value => `${value}px`);
   const progress = useMotionValue(0);
   const speechSpace = useTransform(y, value=>`${Math.max(100,value+size*1.5-130)}px`);
   const backX = useMotionValue(0), backY = useMotionValue(30), backRotate = useMotionValue(0), paws = useMotionValue(0);
@@ -58,8 +71,9 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
   const firstGreetingUntil = useRef(0), dodgeCooldown=useRef(0);
   const pendingFocus = useRef(false), routeFocus = useRef(false), keyboardFocus=useRef(false), routeMounted=useRef(false);
   const clicks = useRef(0), reactionTimer=useRef(0), dodgeTimer=useRef(0);
-  const latest = useRef({ phase, hidden, paused, reduced, expanded, inputFocused, anchor, storyKey, pathname,playMode,travelKind,size,sceneReady });
-  latest.current = { phase, hidden, paused, reduced, expanded, inputFocused, anchor, storyKey, pathname,playMode,travelKind,size,sceneReady };
+  const snapshot = { phase, hidden, paused, reduced, expanded, inputFocused, anchor, storyKey, pathname, playMode, activePlay, playMenuOpen, travelKind, size, sceneReady };
+  const latest = useRef(snapshot);
+  latest.current = snapshot;
   useEffect(()=>{
     if(hidden)return;
     let alive=true;
@@ -114,7 +128,7 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
     return {...resting,perch:{element:scope,fraction:rect.width?(resting.x+bodySize/2-rect.left)/rect.width:.8,edge:"top",offset:localFloor,pose:"balance",virtual:true}};
   },[pathname]);
 
-  const travelTo = useCallback((endX: number, endY: number, bodySize: number, destination:Perch|null=null, requestedAction?:JourneyAction)=>{
+  const travelTo = useCallback((endX: number, endY: number, bodySize: number, destination:Perch|null=null, requestedAction?:JourneyAction, onLand?:()=>void)=>{
     stopTravel(); perch.current=null; pendingPerch.current=destination;
     const token = journey.current, scroll=window.scrollY;
     const from={x:x.get(),y:worldY.get()-scroll};
@@ -123,7 +137,7 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
     const maneuver=requestedAction??(distance>110?"flight":"jump");
     const path = planCompanionTravel(from,{x:endX,y:endY},{width:document.documentElement.clientWidth,height:window.innerHeight,size:bodySize},false,maneuver,true);
     pageScroll.set(scroll); setTravelKind(path.kind); setAction(path.action); progress.set(0);
-    setFlightDirection(endX<from.x?"left":"right"); setVirtualPlatform(false); setSurfacePose("stand");
+    setFlightDirection(path.direction); setVirtualPlatform(false); setSurfacePose("stand");
     const options = {duration:path.duration,times:path.times,ease:"linear" as const};
     const horizontal = animate(x,path.x,options);
     travel.current = [horizontal,animate(worldY,path.y.map(value=>value+scroll),options),animate(progress,path.progress,options)];
@@ -134,6 +148,7 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
       setSurfacePose(pose);setVirtualPlatform(destination?.virtual??false);setTravelKind("idle");
       setAction(destination?(pose==="stand"?"balance":pose):"hover");progress.set(0);
       setSide(x.get()<document.documentElement.clientWidth/2?"left":"right");
+      onLand?.();
     });
   },[x,worldY,pageScroll,progress,stopTravel]);
 
@@ -164,7 +179,7 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
     const card=pathname==="/"?document.querySelector<HTMLElement>(".ux-explorer-window"):null;
     setAnchor(card);setFooter(document.querySelector<HTMLElement>(".footer-legal"));
     setIntroSize(window.innerWidth<640?116:148);pageScroll.set(window.scrollY);lastScroll.current=window.scrollY;
-    setPlayMode(false);setReactionMessage(null);clearTimeout(reactionTimer.current);clearTimeout(dodgeTimer.current);
+    resetPlay();setReactionMessage(null);clearTimeout(reactionTimer.current);clearTimeout(dodgeTimer.current);
     if(latest.current.phase==="active"||pathname!=="/"){
       const key=routeStory(pathname);setPhase("active");setStoryKey(key);setExpression(stories[key].state);
       setExpanded(false);setOpen(!latest.current.hidden);perch.current=null;
@@ -176,7 +191,7 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
     }else{stopPlayback();setPhase("waiting");paws.set(0);}
     if(routeFocus.current){routeFocus.current=false;document.getElementById("main-content")?.focus({preventScroll:true});}
     return()=>{stopPlayback();stopTravel();};
-  },[pathname,moveToSection,choosePerch,travelTo,paws,stopPlayback,stopTravel,pageScroll]);
+  },[pathname,moveToSection,choosePerch,travelTo,paws,stopPlayback,stopTravel,pageScroll,resetPlay]);
 
   useEffect(()=>{
     let frame=0,contextTimer=0,proposed="";
@@ -185,7 +200,7 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
       const state=latest.current,scroll=window.scrollY,delta=scroll-lastScroll.current;
       lastScroll.current=scroll;pageScroll.set(scroll);
       const focused=keyboardFocus.current&&!!document.activeElement?.closest(".companion-actor");
-      if(state.expanded||focused){worldY.set(worldY.get()+delta);return;}
+      if(state.expanded||state.playMenuOpen||state.activePlay==="high-five"||focused){worldY.set(worldY.get()+delta);return;}
       if(state.hidden||document.hidden)return;
       const bounds=state.anchor?.getBoundingClientRect();
       if(state.phase==="waiting"&&state.sceneReady&&bounds&&canIntroduce(bounds,window.innerHeight)&&document.documentElement.dataset.brandIntro!=="on"){
@@ -212,20 +227,27 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
       proposed=key;clearTimeout(contextTimer);
       contextTimer=window.setTimeout(()=>{
         const next=latest.current;
-        if(next.phase!=="active"||next.expanded||next.inputFocused||next.playMode||document.hidden)return;
+        if(next.phase!=="active"||next.expanded||next.inputFocused||next.activePlay||next.playMenuOpen||document.hidden)return;
         setStoryKey(key);setExpression(stories[key].state);setReactionMessage(null);setOpen(true);
         moveToSection(key,section);proposed="";
       },260);
     }
     const schedule=()=>{if(!frame)frame=requestAnimationFrame(measure);};
-    const resize=()=>{setIntroSize(window.innerWidth<640?116:148);if(latest.current.phase==="active")moveToSection(latest.current.storyKey,null,true);schedule();};
+    const resize=()=>{
+      setIntroSize(window.innerWidth<640?116:148);
+      if(latest.current.phase==="active"){
+        resetPlay();
+        moveToSection(latest.current.storyKey,null,true);
+      }
+      schedule();
+    };
     const observer=new IntersectionObserver(schedule,{threshold:[0,.15,.4,.7]});if(anchor)observer.observe(anchor);
     window.addEventListener("scroll",schedule,{passive:true});window.addEventListener("resize",resize);
     const mutation=new MutationObserver(schedule);const main=document.querySelector("main");if(main)mutation.observe(main,{childList:true,subtree:true});
     const brandObserver=new MutationObserver(schedule);brandObserver.observe(document.documentElement,{attributes:true,attributeFilter:["data-brand-intro"]});
     schedule();
     return()=>{cancelAnimationFrame(frame);clearTimeout(contextTimer);observer.disconnect();mutation.disconnect();brandObserver.disconnect();window.removeEventListener("scroll",schedule);window.removeEventListener("resize",resize);};
-  },[anchor,phase,hidden,reduced,paused,pathname,travelKind,sceneReady,introduce,moveToSection,pageScroll,worldY,x]);
+  },[anchor,phase,hidden,reduced,paused,pathname,travelKind,sceneReady,introduce,moveToSection,pageScroll,worldY,x,resetPlay]);
 
   useEffect(()=>{
     if(phase!=="peeking"||!anchor)return;
@@ -286,20 +308,21 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
   },[anchor,phase]);
   useEffect(()=>{
     if(reduced||paused||hidden||inputFocused||expanded){stopTravel();clearTimeout(dodgeTimer.current);}
-    if(reduced||paused)setPlayMode(false);
+    if(reduced||paused||hidden||inputFocused)resetPlay();
     if((reduced||paused)&&["peeking","hanging","climbing","launch"].includes(phase))introduce();
-  },[reduced,paused,hidden,inputFocused,expanded,phase,introduce,stopTravel]);
+  },[reduced,paused,hidden,inputFocused,expanded,phase,introduce,stopTravel,resetPlay]);
 
   useEffect(()=>{
     if(phase!=="active"||hidden)return;
     if(pendingFocus.current){pendingFocus.current=false;actorButton.current?.focus({preventScroll:true});}
+    if(playMenuOpen||activePlay)return;
     const talking=window.setTimeout(()=>{if(open&&!paused&&!latest.current.playMode)setExpression("talking");},400);
     const spoken=window.setTimeout(()=>{if(open&&!latest.current.playMode)setExpression(stories[storyKey]?.state??"happy");},2700);
     const quiet=window.setTimeout(()=>{if(!latest.current.expanded&&!latest.current.playMode){setExpression("idle");if(latest.current.travelKind==="idle")setAction(perch.current?.pose==="stand"?"balance":perch.current?.pose??"idle");}},5200);
     const rest=window.setTimeout(()=>{if(!latest.current.expanded&&!latest.current.playMode&&latest.current.travelKind==="idle")setExpression("sleepy");},24000);
     const dismiss=window.setTimeout(()=>{if(!latest.current.expanded&&!latest.current.playMode&&!document.activeElement?.closest(".companion-actor"))setOpen(false);},11000);
     return()=>{clearTimeout(talking);clearTimeout(spoken);clearTimeout(quiet);clearTimeout(rest);clearTimeout(dismiss);};
-  },[phase,hidden,storyKey,open,expanded,paused]);
+  },[phase,hidden,storyKey,open,expanded,paused,playMenuOpen,activePlay]);
 
   useEffect(()=>{
     if(hidden)return;
@@ -316,14 +339,14 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
         const r=element.getBoundingClientRect();
         element.style.setProperty("--gaze-x",`${clamp((pointer.x-r.left-r.width/2)/65,-5,5)}px`);
         element.style.setProperty("--gaze-y",`${clamp((pointer.y-r.top-r.height*.2)/65,-4,4)}px`);
-        if(!current.playMode||current.expanded||current.inputFocused||current.travelKind!=="idle"||keyboardFocus.current||performance.now()<dodgeCooldown.current)return;
+        if(!current.playMode||current.playMenuOpen||current.expanded||current.inputFocused||current.travelKind!=="idle"||keyboardFocus.current||performance.now()<dodgeCooldown.current)return;
         const near=Math.hypot(pointer.x-r.left-r.width/2,pointer.y-r.top-r.height*.45)<100;
         if(!near||dodgeTimer.current)return;
         // A short readable anticipation window makes catching possible, without hijacking clicks.
         setExpression("scared");setAction("dodge");
         dodgeTimer.current=window.setTimeout(()=>{
           dodgeTimer.current=0;const s=latest.current;
-          if(!s.playMode||s.paused||s.reduced||s.expanded||s.inputFocused||keyboardFocus.current)return;
+          if(!s.playMode||s.playMenuOpen||s.paused||s.reduced||s.expanded||s.inputFocused||keyboardFocus.current)return;
           dodgeCooldown.current=performance.now()+2300;
           const width=document.documentElement.clientWidth;
           const direction=pointer.x<x.get()+s.size/2?1:-1;
@@ -331,31 +354,31 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
           if(Math.abs(endX-x.get())<40)endX=clamp(x.get()-direction*150,8,width-s.size-8);
           const endY=clamp(worldY.get()-window.scrollY+(visits.current%2?-35:25),95,window.innerHeight-s.size*1.5-48);
           travelTo(endX,endY,s.size,null,visits.current%3===0?"flip":"dodge");
-          setReactionMessage(stories.escaped.message);setOpen(true);
+          setPlayFeedback(`Try again! ${catches.current} of 3 catches.`);setOpen(true);
         },240);
       });
     };
     const hover=(event:PointerEvent)=>{
-      const state=latest.current;if(state.phase!=="active"||state.paused||state.expanded||state.playMode)return;
+      const state=latest.current;if(state.phase!=="active"||state.paused||state.expanded||state.activePlay||state.playMenuOpen)return;
       const target=(event.target as Element).closest("main a[href], .ux-explorer-tabs button");if(!target)return;
       setExpression(target.getAttribute("href")?.startsWith("/ai")?"thinking":"focused");
     };
     const contentClick=(event:MouseEvent)=>{
       const target=(event.target as Element).closest(".ux-explorer-tabs button, main button, main a");
-      const state=latest.current;if(!target||state.phase!=="active"||state.playMode||state.inputFocused)return;
+      const state=latest.current;if(!target||state.phase!=="active"||state.activePlay||state.playMenuOpen||state.inputFocused)return;
       const interaction=stories[state.storyKey]?.interaction;
       if(interaction){setExpression(interaction.state);setReactionMessage(interaction.message);setOpen(true);}
     };
     const focus=()=>{
       const editing=!!document.activeElement?.matches("input,textarea,select,[contenteditable=true]");
-      if(editing||(keyboardFocus.current&&document.activeElement?.closest(".companion-actor")))stopTravel();
-      setInputFocused(editing);if(editing){setOpen(false);setExpanded(false);setPlayMode(false);}
+      if(editing||(!latest.current.activePlay&&keyboardFocus.current&&document.activeElement?.closest(".companion-actor")))stopTravel();
+      setInputFocused(editing);if(editing){setOpen(false);setExpanded(false);resetPlay();}
     };
     const key=(event:KeyboardEvent)=>{if(event.key==="Tab")keyboardFocus.current=true;};
     const pointerDown=()=>{keyboardFocus.current=false;};
     window.addEventListener("pointermove",track,{passive:true});document.addEventListener("pointerover",hover,{passive:true});document.addEventListener("click",contentClick);document.addEventListener("focusin",focus);document.addEventListener("focusout",focus);document.addEventListener("keydown",key);document.addEventListener("pointerdown",pointerDown,{passive:true});
     return()=>{cancelAnimationFrame(frame);clearTimeout(dodgeTimer.current);dodgeTimer.current=0;window.removeEventListener("pointermove",track);document.removeEventListener("pointerover",hover);document.removeEventListener("click",contentClick);document.removeEventListener("focusin",focus);document.removeEventListener("focusout",focus);document.removeEventListener("keydown",key);document.removeEventListener("pointerdown",pointerDown);};
-  },[hidden,stopTravel,travelTo,x,worldY]);
+  },[hidden,stopTravel,travelTo,x,worldY,resetPlay]);
 
   useEffect(()=>{
     if(!open||travelKind!=="idle"||playMode)return;
@@ -368,23 +391,107 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
   useEffect(()=>()=>{stopPlayback();stopTravel();clearTimeout(reactionTimer.current);clearTimeout(dodgeTimer.current);},[stopPlayback,stopTravel]);
 
   function togglePause(){setPaused(value=>{save(COMPANION_PAUSED,!value);return!value;});}
-  function hide(){save(COMPANION_HIDDEN,true);setHidden(true);setOpen(false);setExpanded(false);setPlayMode(false);restoreButton.current?.focus({preventScroll:true});}
-  function dismiss(){setOpen(false);setExpanded(false);actorButton.current?.focus({preventScroll:true});}
-  function expand(){stopTravel();setPlayMode(false);setExpanded(value=>!value);}
-  function togglePlay(){
-    if(reduced||paused){setReactionMessage("I’ll stay still while motion is paused. You can still say hello or explore with me.");setOpen(true);return;}
-    stopTravel();clearTimeout(dodgeTimer.current);dodgeTimer.current=0;setExpanded(false);setOpen(true);
-    const next=!playMode;setPlayMode(next);setExpression(next?"excited":"welcoming");setAction(next?"wave":"balance");
-    dodgeCooldown.current=performance.now()+1400;
-    setReactionMessage(next?stories.play.message:null);
-    if(!next)moveToSection(storyKey);
+  function hide(){save(COMPANION_HIDDEN,true);setHidden(true);setOpen(false);setExpanded(false);resetPlay();restoreButton.current?.focus({preventScroll:true});}
+  function dismiss(){stopTravel();resetPlay();setOpen(false);setExpanded(false);actorButton.current?.focus({preventScroll:true});}
+  function expand(){stopTravel();resetPlay();setExpanded(value=>!value);}
+
+  function togglePlayMenu() {
+    const opening = !playMenuOpen;
+    clearTimeout(dodgeTimer.current);
+    dodgeTimer.current = 0;
+    clearTimeout(reactionTimer.current);
+    if (opening) {
+      stopTravel();
+      if (activePlay !== "catch") setActivePlay(null);
+      setReactionMessage(null);
+      setOpen(true);
+      setExpanded(false);
+    } else {
+      resetPlay();
+    }
+    setPlayMenuOpen(opening);
+  }
+
+  function choosePlay(choice: PlayChoice) {
+    if (choice === "roll" && (reduced || paused)) return;
+    clearTimeout(reactionTimer.current);
+    clearTimeout(dodgeTimer.current);
+    dodgeTimer.current = 0;
+    stopTravel();
+    setExpanded(false);
+    setOpen(true);
+    setReactionMessage(null);
+    if (choice === "catch" && activePlay === "catch") {
+      setActivePlay(null);
+      setPlayFeedback(null);
+      moveToSection(storyKey, null, true);
+      return;
+    }
+    // Keep keyboard focus on an element that survives the transition from
+    // the menu to the game. The visitor can activate the pet with Enter.
+    actorButton.current?.focus({preventScroll:true});
+    setPlayMenuOpen(false);
+    setActivePlay(choice);
+    setExpression("excited");
+    if (choice === "catch") {
+      catches.current = 0;
+      catchReadyAt.current = 0;
+      setAction("wave");
+      setPlayFeedback("Catch Nova three times. Tap the pet or press Enter to catch.");
+      dodgeCooldown.current = performance.now() + 1400;
+    } else if (choice === "high-five") {
+      contacted.current = false;
+      setAction("high-five");
+      setPlayFeedback("Paw up! Tap Nova or press Enter for a high five.");
+      if (reduced || paused) progress.set(0.5);
+      else travel.current = [animate(progress, 0.5, {duration: 0.45, ease: "easeOut"})];
+    } else {
+      travelTo(x.get(), worldY.get() - window.scrollY, size, perch.current, "barrel-roll", () => {
+        setActivePlay(null);
+        setExpression("happy");
+        setPlayFeedback("Roll complete. Back on my perch!");
+        setPlayMenuOpen(true);
+      });
+    }
+  }
+
+  function finishHighFive() {
+    if (contacted.current) return;
+    contacted.current = true;
+    travel.current.forEach(control => control.stop());
+    progress.set(0.5);
+    setExpression("happy");
+    setPlayFeedback("High five!");
+    const finish = () => {
+      setActivePlay(null);
+      setAction("wave");
+      setPlayMenuOpen(true);
+    };
+    if (reduced || paused) { finish(); return; }
+    const token = journey.current;
+    const gesture = animate(progress, 1, {duration: 0.8, ease: "linear"});
+    travel.current = [gesture];
+    gesture.then(() => {
+      if (journey.current === token) finish();
+    });
   }
   function greet(){
+    if (activePlay === "roll") return;
+    if (activePlay === "high-five") { finishHighFive(); return; }
+    if (playMode && performance.now() < catchReadyAt.current) return;
+    setPlayMenuOpen(false);
     clicks.current++;clearTimeout(dodgeTimer.current);dodgeTimer.current=0;clearTimeout(reactionTimer.current);
     stopTravel();setOpen(true);setExpanded(false);
     if(playMode){
+      catches.current++;
+      catchReadyAt.current = performance.now() + 900;
       dodgeCooldown.current=performance.now()+3200;setAction("caught");setExpression(clicks.current%2?"embarrassed":"laughing");
-      setReactionMessage(stories.caught.message);
+      setPlayFeedback(`${catches.current} of 3 catches${catches.current === 3 ? ". You caught them all!" : "! Catch me again."}`);
+      if (catches.current === 3) {
+        setActivePlay(null);
+        setPlayMenuOpen(true);
+        return;
+      }
       reactionTimer.current=window.setTimeout(()=>{
         const state=latest.current;
         if(!state.playMode||state.paused||state.reduced||state.inputFocused||state.travelKind!=="idle")return;
@@ -394,8 +501,9 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
         const endY=clamp(worldY.get()-window.scrollY,95,window.innerHeight-state.size*1.5-48);
         setExpression("laughing");setReactionMessage(stories.escaped.message);
         travelTo(endX,endY,state.size,null,"dodge");
-      },1700);
+      },650);
     }else{
+      setPlayFeedback(null);
       const reactions:CharacterState[]=["welcoming","laughing","surprised","happy"];
       setExpression(reactions[(clicks.current-1)%reactions.length]);setAction(clicks.current%4===0?"hover":clicks.current%3===0?"caught":"wave");setReactionMessage(null);
       if(clicks.current%3===0&&!paused&&!reduced)travelTo(x.get(),worldY.get()-window.scrollY,size,perch.current,"flip");
@@ -409,16 +517,26 @@ export default function CompanionExperience({ pathname }: { pathname: string }) 
       <motion.div className="companion-paws" style={{width:introSize,left:`calc(66% - ${introSize/2}px)`,top:anchor.offsetTop-7,opacity:paws}}><CompanionPaws/></motion.div>
       <div className="companion-scene-controls" style={{top:anchor.offsetTop-44}}><button type="button" onClick={()=>introduce(true)}>{phase==="hanging"?"Come on out, Nova":"Someone’s hiding…"}<span>Skip reveal ↗</span></button><button type="button" onClick={()=>{togglePause();introduce(true);}} aria-label="Pause Nova’s motion"><Pause size={13}/></button></div>
     </>,parent)}
-    {visible&&!hidden&&<motion.div className="companion-actor" data-phase={phase} data-side={side} data-travel={travelKind} data-action={action} data-playing={playMode} data-pose={surfacePose} data-flight-direction={flightDirection} data-editing={inputFocused} data-suspended={paused||reduced||pageHidden} style={{x,y,width:size,"--companion-space":speechSpace} as MotionStyle}>
+    {visible&&!hidden&&<motion.div className="companion-actor" data-phase={phase} data-side={side} data-travel={travelKind} data-action={action} data-playing={playMode} data-pose={surfacePose} data-flight-direction={flightDirection} data-editing={inputFocused} data-suspended={paused||reduced||pageHidden} style={{x,y,width:size,"--nova-screen-x":screenX,"--companion-space":speechSpace} as MotionStyle}>
       <div ref={actor} className="companion-figure" data-still={paused||reduced}>
         {virtualPlatform&&travelKind==="idle"&&<span className="companion-projected-step" aria-hidden="true"/>}
         <span className="companion-contact-shadow" aria-hidden="true"/>
-        <button ref={actorButton} className="companion-character-button" type="button" disabled={phase==="launch"} aria-label={playMode?"Catch Nova. Press Enter or click":"Nova, your site guide. Say hello"} aria-expanded={open&&expanded} onClick={greet} onPointerEnter={()=>{if(phase==="active"&&!paused&&!playMode)setExpression("curious");}}>
-          <Character state={paused?"resting":expression} action={action} progress={progress} direction={flightDirection} reducedMotion={reduced||paused||pageHidden||inputFocused}/>
+        <button ref={actorButton} className="companion-character-button" type="button" disabled={phase==="launch"}
+          aria-label={playMode ? "Catch Nova. Press Enter or click" : activePlay==="high-five" ? "High five Nova" : "Nova, your site guide. Say hello"}
+          aria-expanded={open} onClick={greet}
+          onKeyDown={event=>{if(event.key==="Escape")dismiss();}}
+          onPointerEnter={()=>{if(phase==="active"&&!paused&&!activePlay)setExpression("curious");}}>
+          <Character state={paused&&!activePlay?"resting":expression} action={action} progress={progress} direction={flightDirection} reducedMotion={reduced||paused||pageHidden||inputFocused}/>
         </button>
       </div>
-      {phase==="active"&&<><CompanionSpeech message={reactionMessage??stories[storyKey]?.message??stories.welcome.message} open={open&&!inputFocused&&travelKind==="idle"} expanded={expanded} reducedMotion={reduced} paused={paused} side={side} playMode={playMode} onTogglePlay={togglePlay} onToggleExpanded={expand} onDismiss={dismiss} onPause={togglePause} onHide={hide} onExplore={href=>{setOpen(false);setExpanded(false);setPlayMode(false);routeFocus.current=true;router.push(href);}}/>
-      <div className="companion-tools"><button type="button" onClick={togglePlay} aria-pressed={playMode} aria-label={playMode?"Stop playing with Nova":"Play with Nova"} title={playMode?"Stop playing":"Play with Nova"}><Gamepad2 size={13}/></button><button type="button" onClick={togglePause} aria-label={paused?"Resume Nova’s motion":"Pause Nova’s motion"}>{paused?<Play size={12}/>:<Pause size={12}/>}</button><button type="button" onClick={hide} aria-label="Hide Nova"><X size={12}/></button></div></>}
+      {phase==="active"&&<><CompanionSpeech
+        message={(activePlay && playFeedback) || reactionMessage || stories[storyKey]?.message || stories.welcome.message}
+        open={open&&!inputFocused&&travelKind==="idle"} expanded={expanded} reducedMotion={reduced} paused={paused} side={side}
+        playMenuOpen={playMenuOpen} activePlay={activePlay} playFeedback={playFeedback}
+        onPlayChoice={choosePlay} onTogglePlayMenu={togglePlayMenu} onSignalMood={setExpression}
+        onToggleExpanded={expand} onDismiss={dismiss} onPause={togglePause} onHide={hide}
+        onExplore={href=>{setOpen(false);setExpanded(false);resetPlay();routeFocus.current=true;router.push(href);}}/>
+      <div className="companion-tools"><button type="button" onClick={togglePlayMenu} aria-expanded={playMenuOpen} aria-label="Nova’s play menu" title="Play with Nova"><Gamepad2 size={13}/></button><button type="button" onClick={togglePause} aria-label={paused?"Resume Nova’s motion":"Pause Nova’s motion"}>{paused?<Play size={12}/>:<Pause size={12}/>}</button><button type="button" onClick={hide} aria-label="Hide Nova"><X size={12}/></button></div></>}
     </motion.div>}
     {footer&&phase==="active"&&createPortal(<button ref={restoreButton} type="button" className="companion-restore" onClick={()=>{save(COMPANION_HIDDEN,false);setHidden(false);setOpen(true);setExpanded(true);pendingFocus.current=true;moveToSection(routeStory(pathname),null,true);}}>{hidden?"Show Nova":"Site guide"}</button>,footer)}
   </>;

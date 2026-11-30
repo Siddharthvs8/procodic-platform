@@ -52,8 +52,16 @@
 .companion-restore:hover { text-decoration-color:currentColor; }
 html[data-brand-intro="on"] .companion-actor { visibility:hidden; }
 @media(max-width:640px) {
-  .companion-speech { width:min(224px,calc(100vw - 152px)); padding:13px; bottom:38px; right:calc(100% - 5px); }
-  .companion-speech[data-side="left"] { left:auto; right:calc(100% - 5px); }
+  .companion-speech, .companion-speech[data-side="left"] {
+    --bubble-width: min(224px, calc(100vw - 152px));
+    --beside-pet: calc(5px - var(--bubble-width));
+    width: var(--bubble-width);
+    padding: 13px;
+    bottom: 38px;
+    right: auto;
+    left: clamp(calc(8px - var(--nova-screen-x)), var(--beside-pet), calc(100vw - var(--nova-screen-x) - var(--bubble-width) - 8px));
+  }
+  .companion-speech[data-side="left"] { --beside-pet: calc(100% - 5px); }
   .companion-speech-head b { font-size:7px; }
   .companion-message { font-size:11px; }
   .companion-tools { opacity:1; gap:3px; }

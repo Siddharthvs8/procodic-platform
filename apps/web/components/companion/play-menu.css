@@ -1,0 +1,94 @@
+.nova-play-menu {
+  display: grid;
+  gap: 6px;
+  font-family: inherit;
+}
+
+.nova-activity {
+  --activity-color: var(--ux-green);
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 49px;
+  padding: 7px 9px;
+  border: 1px solid var(--ux-line);
+  border-radius: 11px;
+  background: var(--ux-surface);
+  color: var(--ux-ink);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color .16s, border-color .16s;
+}
+
+.nova-activity[data-activity="roll"] { --activity-color: var(--ux-accent); }
+.nova-activity[data-activity="signal"] { --activity-color: #7962b0; }
+[data-theme="dark"] .nova-activity[data-activity="signal"] { --activity-color: #bfaaec; }
+.nova-activity[data-activity="high-five"] { --activity-color: #875b16; }
+[data-theme="dark"] .nova-activity[data-activity="high-five"] { --activity-color: #e9bc79; }
+.nova-activity:disabled { cursor: default; }
+.nova-activity:disabled .nova-activity-icon { color: var(--ux-muted); background: var(--ux-soft); }
+
+.nova-activity-icon {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--activity-color) 11%, var(--ux-surface));
+  color: var(--activity-color);
+}
+
+.nova-activity-copy { display: grid; gap: 2px; }
+.nova-activity-copy strong { font-size: 12px; font-weight: 650; line-height: 1.25; }
+.nova-activity-copy > span { color: var(--ux-muted); font-size: 10px; line-height: 1.35; }
+.nova-activity-indicator { color: var(--ux-muted); }
+.nova-activity[data-active="true"] { border-color: var(--activity-color); }
+.nova-activity:focus-visible,
+.nova-play-toggle:focus-visible { outline: 2px solid var(--ux-accent); outline-offset: 2px; }
+
+@media (hover: hover) {
+  .nova-activity:not(:disabled):hover {
+    border-color: color-mix(in srgb, var(--activity-color) 60%, var(--ux-line));
+    background: var(--ux-soft);
+  }
+}
+
+.companion-speech .nova-play-feedback {
+  margin: 3px 0 0;
+  padding: 3px 1px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ux-muted);
+}
+
+.companion-speech .nova-play-feedback:empty { margin: 0; padding: 0; height: 0; }
+.companion-speech .nova-play-toggle { min-height: 40px; }
+
+.nova-signal { display: grid; gap: 8px; color: var(--ux-ink); font-size: 12px; }
+.nova-signal > span, .nova-signal-cue > span { font-size: 11px; line-height: 1.4; color: var(--ux-muted); }
+.nova-signal-cue {
+  display: grid; justify-items: center; gap: 8px; padding: 12px 5px;
+  border-radius: 10px; background: var(--ux-soft);
+}
+.nova-signal-cue strong { display: flex; gap: 7px; align-items: center; font-size: 16px; }
+.nova-signal-keys { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 4px; }
+.nova-signal button {
+  display: flex; min-height: 44px; justify-content: center; align-items: center; gap: 4px;
+  padding: 4px; border: 1px solid var(--ux-line); border-radius: 9px; cursor: pointer;
+  background: var(--ux-surface); color: var(--ux-ink); font: 600 11px/1.3 var(--sans);
+  touch-action: manipulation;
+}
+.nova-signal-keys button { flex-direction: column; }
+.nova-signal .nova-signal-back { border: 0; justify-content: start; color: var(--ux-accent); }
+.nova-signal button:focus-visible { outline: 2px solid var(--ux-accent); outline-offset: 1px; }
+@media (hover: hover) { .nova-signal button:hover { background: var(--ux-soft); } }
+
+@media (max-width: 380px) {
+  .nova-activity { grid-template-columns: 24px minmax(0, 1fr); gap: 6px; padding-inline: 7px; }
+  .nova-activity-icon { width: 24px; height: 27px; }
+  .nova-activity-indicator { display: none; }
+}

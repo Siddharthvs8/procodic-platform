@@ -33,6 +33,7 @@ export async function createPetRenderer(host:HTMLDivElement,snapshot:()=>Charact
   const scene=new T.Scene();
   const camera=new T.OrthographicCamera(-.7,.7,1.95,-.15,.1,20);camera.position.set(0,0,5);camera.lookAt(0,0,0);
   const rig=createPetRig();scene.add(rig.group);
+  host.dataset.rigBones = String(rig.boneCount);
   scene.add(new T.HemisphereLight("#b9d6da","#1c302b",2.2));
   const key=new T.DirectionalLight("#ffe1bd",3.5);key.position.set(-3,4,5);scene.add(key);
   const fill=new T.DirectionalLight("#8bbdd0",1.5);fill.position.set(3,1,4);scene.add(fill);
@@ -49,16 +50,17 @@ export async function createPetRenderer(host:HTMLDivElement,snapshot:()=>Charact
     if(!visible||document.hidden)return;
     const current=snapshot();
     const interval=current.action==="idle"||current.action==="sit"||current.action==="balance"?1000/30:1000/45;
-    if(force||now-lastDraw>=interval){
-      const delta=Math.min(.05,Math.max(.001,(now-(last||now-16))/1000));last=now;lastDraw=now;
+    const elapsed = now-lastDraw;
+    if(force||elapsed>=interval){
+      const delta=Math.min(.05,Math.max(.001,(now-(last||now-16))/1000));last=now;
+      lastDraw=force?now:now-elapsed%interval;
       if(!current.reducedMotion)clock+=delta;
       const tracking=host.closest<HTMLElement>(".companion-figure,.companion-behind");
       const gazeX=Math.max(-1,Math.min(1,parseFloat(tracking?.style.getPropertyValue("--gaze-x")||"0")/5));
       const gazeY=Math.max(-1,Math.min(1,parseFloat(tracking?.style.getPropertyValue("--gaze-y")||"0")/4));
       rig.update(current,clock,current.reducedMotion?1:delta,gazeX,gazeY);
-      shadowMaterial.opacity=["jump","flip","flight","hover","dodge","hang"].includes(current.action)?.10:.42;
+      shadowMaterial.opacity=["jump","flip","barrel-roll","flight","hover","dodge","hang"].includes(current.action)?.10:.42;
       renderer.render(scene,camera);
-      host.dataset.rigBones=String(rig.boneCount);
     }
     if(!current.reducedMotion)frame=requestAnimationFrame(draw);
   }
@@ -70,7 +72,19 @@ export async function createPetRenderer(host:HTMLDivElement,snapshot:()=>Charact
   renderer.domElement.addEventListener("webglcontextlost",contextLost);renderer.domElement.addEventListener("webglcontextrestored",contextRestored);
   invalidate();
   const runtime:SceneRuntime={lease:0,invalidate,
-    attach(nextHost,nextSnapshot){resizeObserver.disconnect();intersection.disconnect();host=nextHost;snapshot=nextSnapshot;host.appendChild(renderer.domElement);visible=true;resize();resizeObserver.observe(host);intersection.observe(host);invalidate();},
+    attach(nextHost,nextSnapshot){
+      resizeObserver.disconnect();
+      intersection.disconnect();
+      host=nextHost;
+      snapshot=nextSnapshot;
+      host.dataset.rigBones=String(rig.boneCount);
+      host.appendChild(renderer.domElement);
+      visible=true;
+      resize();
+      resizeObserver.observe(host);
+      intersection.observe(host);
+      invalidate();
+    },
     suspend(){cancelAnimationFrame(frame);},
     destroy(){if(disposed)return;disposed=true;cancelAnimationFrame(frame);resizeObserver.disconnect();intersection.disconnect();document.removeEventListener("visibilitychange",visibility);renderer.domElement.removeEventListener("webglcontextlost",contextLost);renderer.domElement.removeEventListener("webglcontextrestored",contextRestored);rig.dispose();shadow.geometry.dispose();shadowMaterial.dispose();shadowTexture.dispose();renderer.dispose();renderer.forceContextLoss();renderer.domElement.remove();}
   };

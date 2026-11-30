@@ -1,6 +1,8 @@
 .nova-character { display:block; position:relative; width:100%; aspect-ratio:2 / 3; overflow:visible; contain:layout style; }
 .nova-character canvas { display:block; position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
 .nova-fallback { display:block; width:100%; height:100%; }
+.nova-fallback-body { transform-origin:100px 152px; transform:rotate(var(--pet-roll,0deg)) scale(var(--pet-scale,1)); }
+.nova-fallback-paw { transform-origin:137px 176px; transform:rotate(var(--offered-paw,0deg)); }
 .nova-character[data-renderer="webgl"] .nova-fallback { visibility:hidden; }
 .nova-character[data-renderer="webgl"] canvas { animation:nova-render-in .25s ease-out both; }
 @keyframes nova-render-in { from { opacity:0; } to { opacity:1; } }

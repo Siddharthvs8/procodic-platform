@@ -1,7 +1,7 @@
 type Point = { x: number; y: number };
 type Viewport = { width: number; height: number; size: number };
 export type TravelKind = "idle" | "jump" | "flight";
-export type JourneyAction = "jump" | "flip" | "flight" | "dodge" | "run";
+export type JourneyAction = "jump" | "flip" | "flight" | "dodge" | "run" | "barrel-roll";
 export type SurfacePose = "stand" | "sit" | "lean" | "balance";
 
 /** Feet (or hips when seated) meet the real panel edge, with controls kept in view. */
@@ -35,15 +35,40 @@ export function planCompanionTravel(from: Point, to: Point, viewport: Viewport, 
   const distance = Math.hypot(dx, dy);
   const action:JourneyAction=requestedAction??(launch||distance>180?"flight":"jump");
   const powered=action==="flight";
-  const kind: Exclude<TravelKind, "idle"> = powered||distance>240 ? "flight" : "jump";
-  const direction = dx < 0 ? -1 : 1;
+  const barrelRoll = action === "barrel-roll";
+  const kind: Exclude<TravelKind, "idle"> = barrelRoll||powered||distance>240 ? "flight" : "jump";
+  // For a trick on one perch, turn toward open space. The rig uses the
+  // same direction so the leading paw and outer engines bank into the loop.
+  const middleX = (start.x + end.x) / 2;
+  const direction = barrelRoll
+    ? (maxX - middleX >= middleX - minX ? 1 : -1)
+    : (dx < 0 ? -1 : 1);
+  const flightDirection: "left" | "right" = direction < 0 ? "left" : "right";
+  const middleY = (start.y + end.y) / 2;
+  const rollUp = middleY - floorY >= Math.min(size * .85, maxY - middleY);
   const lift = Math.min(kind === "flight" ? 154 : launch ? 112 : 66, Math.max(28, distance * .22 + (launch ? 65 : 28)));
-  const duration = action==="dodge"?.95:launch ? 1.85 : powered ? Math.min(2.5, 1.8 + distance / 2200) : 1.3;
-  const result = { kind, action, duration, times: [] as number[], progress: [] as number[], x: [] as number[], y: [] as number[], rotate: [] as number[], scaleX: [] as number[], scaleY: [] as number[] };
+  const duration = barrelRoll ? 2.15 : action==="dodge"?.95:launch ? 1.85 : powered ? Math.min(2.5, 1.8 + distance / 2200) : 1.3;
+  const result = { kind, action, direction: flightDirection, duration, times: [] as number[], progress: [] as number[], x: [] as number[], y: [] as number[], rotate: [] as number[], scaleX: [] as number[], scaleY: [] as number[] };
   for (let frame = 0; frame <= 60; frame++) {
     const t = frame / 60;
     let px = start.x, py = start.y, rotation = 0, sx = 1, sy = 1;
-    if(powered){
+    if (barrelRoll) {
+      const advance = smoother(t);
+      const baseX = mix(start.x, end.x, advance);
+      const baseY = mix(start.y, end.y, advance);
+      const sideRoom = Math.max(0, direction > 0 ? maxX - baseX : baseX - minX);
+      const verticalRoom = Math.max(0, rollUp ? baseY - floorY : maxY - baseY);
+      const reach = Math.min(size * 1.7, sideRoom * .9);
+      const height = Math.min(size * 1.1, verticalRoom * .9);
+      // Ease away from the perch, trace an ellipse, then flare back to the
+      // surface. Scaling the ellipse to local clearance keeps its arc round
+      // even at the edge of a phone, where clipping would flatten the crest.
+      const envelope = smoother(t / .23) * (1 - smoother((t - .77) / .23));
+      const angle = 2 * Math.PI * smoother((t - .12) / .76);
+      px = baseX + direction * reach * envelope * (.15 + .425 * (1 - Math.cos(angle)));
+      py = baseY + (rollUp ? -1 : 1) * height * envelope * (.55 + .45 * Math.sin(angle));
+      rotation = direction * envelope * (9 + 17 * Math.sin(angle));
+    } else if(powered){
       // Spool → vertical boost → cruise → counter-thrust → settle. Separate
       // lift and horizontal acceleration make the pet feel engine-driven.
       const advance=smoother((t-.18)/.72);

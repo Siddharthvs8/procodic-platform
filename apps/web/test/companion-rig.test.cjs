@@ -42,7 +42,7 @@ test('Powered flight spools, banks and brakes with visible engine output',()=>{
 
 test('Every pet pose stays finite and reduced motion reaches a stable pose without exhaust',()=>{
   const rig=exported.exports.createPetRig();
-  for(const action of ['peek','hang','climb','run','jump','flip','flight','hover','land','balance','sit','lean','wave','caught','dodge']){
+  for(const action of ['peek','hang','climb','run','jump','flip','flight','hover','land','balance','sit','lean','wave','caught','dodge','high-five','barrel-roll']){
     for(let step=0;step<=20;step++){
       rig.update(snapshot(action,step/20),step/30,1/30,.5,-.4);
       rig.group.traverse(o=>assert.ok(o.matrixWorld.elements.every(Number.isFinite),`${action} at ${step/20}`));
@@ -52,6 +52,41 @@ test('Every pet pose stays finite and reduced motion reaches a stable pose witho
   rig.update(still,10,1,.2,0);const first=rig.head.matrixWorld.clone();
   rig.update(still,50,1,.2,0);assert.deepEqual(rig.head.matrixWorld.elements,first.elements);
   rig.group.traverse(o=>{if(o.name==='thruster')assert.ok(o.children.filter(c=>c.material?.transparent).every(c=>c.material.opacity===0));});
+  rig.dispose();
+});
+
+test('High five waits with a presented paw, then marks contact and lets go',()=>{
+  const rig=exported.exports.createPetRig();
+  const wrist=named(rig,'wrist.1'), ring=named(rig,'paw contact ring');
+  rig.update(snapshot('idle'),0,1,0,0);
+  const idle=wrist.getWorldPosition(new THREE.Vector3());
+  rig.update(snapshot('high-five',.5),1,1,0,0);
+  const offered=wrist.getWorldPosition(new THREE.Vector3());
+  assert.ok(offered.y>idle.y+.22,'the paw is raised for contact');
+  assert.equal(ring.visible,false,'the contact marker waits for the visitor');
+  rig.update(snapshot('high-five',.58),2,1,0,0);
+  assert.equal(ring.visible,true);
+  rig.update(snapshot('high-five',1),3,1,0,0);
+  assert.equal(ring.visible,false);
+  assert.ok(wrist.getWorldPosition(new THREE.Vector3()).distanceTo(idle)<.04);
+  rig.dispose();
+});
+
+test('Barrel rolls turn through the rear view in either direction and settle upright',()=>{
+  const rig=exported.exports.createPetRig();
+  const axis=named(rig,'roll axis');
+  for(const direction of ['right','left']){
+    const pose=p=>({...snapshot('barrel-roll',p),direction});
+    rig.update(pose(.51),1,1,0,0);
+    const forward=new THREE.Vector3(0,0,1).applyQuaternion(axis.quaternion);
+    assert.ok(forward.z<-.95,'the rear of the shell is visible at half roll');
+    assert.equal(Math.sign(axis.rotation.y),direction==='right'?1:-1);
+    rig.update(pose(1),2,1,0,0);
+    assert.ok(Math.abs(rig.group.rotation.z)<.001);
+    assert.ok(new THREE.Vector3(0,0,1).applyQuaternion(axis.quaternion).z>.999);
+    rig.update({...pose(.51),reducedMotion:true},3,1,0,0);
+    assert.equal(axis.rotation.y,0,'reduced motion presents the pet facing forward');
+  }
   rig.dispose();
 });
 

@@ -23,7 +23,7 @@ The existing capability card remains the reveal surface. Nova peeks from behind 
 
 `story.ts` contains predefined section messages, expressions, perch preferences, feature highlights, and playful responses. Public sections use `data-companion-section`, including product/research/course detail pages. Messages appear after arrival and expose one complete polite announcement to assistive technology.
 
-“Play with Nova” is optional. Approaching the pet triggers a dodge or evasive maneuver. Clicking or pressing Enter/Space on the pet catches it and produces a reaction. Stop playing returns it to normal guidance. Normal clicks cycle greetings, waves, and occasional flight tricks.
+“Play with Nova” opens four activities. Catch Nova counts three catches by touch, mouse, or keyboard. Barrel roll sends the pet around a loop sized for the space next to its perch. High five holds a paw out until the visitor taps the pet or presses Enter or Space. Signal match shows three labeled symbols at the visitor’s pace and asks them to repeat the sequence. With reduced motion or motion paused, the chase stays stationary and the barrel roll is disabled.
 
 ## Validation
 
